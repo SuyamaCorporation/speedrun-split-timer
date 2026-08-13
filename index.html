@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>スピードランスプリットタイマー</title>
+<script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gray-950 text-gray-100 min-h-screen">
+<div class="max-w-3xl mx-auto px-4 py-8">
+  <h1 class="text-3xl font-bold text-center mb-2 text-yellow-400">⏱ スピードランスプリットタイマー</h1>
+  <p class="text-center text-gray-400 mb-6 text-sm">チャプター別スプリット・ゴールドスプリット・PB比較</p>
+
+  <!-- 設定 -->
+  <div id="setup_panel" class="bg-gray-800 rounded-xl p-5 mb-5">
+    <h2 class="font-semibold text-yellow-400 mb-3">⚙️ ルート設定</h2>
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-3 mb-3">
+      <div>
+        <label class="text-xs text-gray-400 block mb-1">カテゴリ名</label>
+        <input id="category" type="text" placeholder="Any% / 100% / Glitchless" maxlength="40"
+          class="w-full bg-gray-700 rounded-lg px-3 py-2 text-white focus:outline-none focus:ring-2 focus:ring-yellow-500"
+          aria-label="カテゴリ名">
+      </div>
+      <div>
+        <label class="text-xs text-gray-400 block mb-1">ゲーム名</label>
+        <input id="game_name" type="text" placeholder="My Awesome Game" maxlength="40"
+          class="w-full bg-gray-700 rounded-lg px-3 py-2 text-white focus:outline-none focus:ring-2 focus:ring-yellow-500"
+          aria-label="ゲーム名">
+      </div>
+    </div>
+    <div id="splits_editor" class="space-y-2 mb-3"></div>
+    <div class="flex gap-2">
+      <input id="new_split_name" type="text" placeholder="スプリット名を追加" maxlength="30"
+        class="flex-1 bg-gray-700 rounded-lg px-3 py-2 text-white focus:outline-none focus:ring-2 focus:ring-yellow-500"
+        aria-label="スプリット名">
+      <button onclick="addSplit()"
+        class="bg-yellow-600 hover:bg-yellow-500 text-black font-bold px-4 py-2 rounded-lg transition"
+        aria-label="スプリット追加">追加</button>
+    </div>
+    <div class="flex gap-2 mt-3">
+      <button onclick="startRun()"
+        class="flex-1 bg-green-600 hover:bg-green-500 text-white font-bold py-2 rounded-lg transition"
+        aria-label="ランを開始">▶ ランを開始</button>
+      <button onclick="loadPreset()"
+        class="bg-gray-600 hover:bg-gray-500 text-white px-4 py-2 rounded-lg transition text-sm"
+        aria-label="サンプルロード">🎮 サンプル</button>
+    </div>
+  </div>
+
+  <!-- タイマー -->
+  <div id="run_panel" class="hidden">
+    <div class="bg-gray-900 border border-yellow-700/50 rounded-xl p-4 mb-4">
+      <div class="flex justify-between items-center mb-1">
+        <span id="run_game" class="text-sm text-gray-400"></span>
+        <span id="run_cat" class="text-xs text-yellow-500 font-semibold"></span>
+      </div>
+      <div class="text-center">
+        <div id="main_timer" class="text-6xl font-bold text-white tabular-nums font-mono" role="timer" aria-label="経過時間">0:00.000</div>
+        <div id="pb_diff" class="text-sm mt-1 text-gray-400">PB: --</div>
+      </div>
+    </div>
+
+    <!-- スプリットリスト -->
+    <div id="splits_list" class="space-y-1 mb-4"></div>
+
+    <!-- コントロール -->
+    <div class="flex gap-2">
+      <button onclick="doSplit()" id="btn_split"
+        class="flex-1 bg-yellow-600 hover:bg-yellow-500 text-black font-bold py-3 rounded-xl text-lg transition"
+        aria-label="スプリット">⚡ スプリット</button>
+      <button onclick="skipSplit()"
+        class="bg-gray-700 hover:bg-gray-600 text-white px-4 py-3 rounded-xl transition"
+        aria-label="スキップ">⏭</button>
+      <button onclick="resetRun()"
+        class="bg-red-800 hover:bg-red-700 text-white px-4 py-3 rounded-xl transition"
+        aria-label="リセット">↺</button>
+    </div>
+    <p class="text-xs text-gray-600 text-center mt-2">Space = スプリット / R = リセット</p>
+
+    <!-- PB表示 -->
+    <div id="pb_section" class="mt-4 bg-gray-800 rounded-xl p-4 hidden">
+      <h3 class="text-sm font-semibold text-yellow-400 mb-2">🏆 ベストラン（Personal Best）</h3>
+      <div id="pb_display" class="space-y-1 text-sm"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+function escapeHtml(s) {
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}
+
+let splits = [];
+let currentSplitIdx = 0;
+let startTime = 0;
+let timerInterval = null;
+let running = false;
+let splitTimes = [];
+let pbTimes = [];
+let goldTimes = [];
+
+function fmtMs(ms) {
+  const neg = ms < 0;
+  ms = Math.abs(ms);
+  const min = Math.floor(ms / 60000);
+  const sec = Math.floor((ms % 60000) / 1000);
+  const mss = Math.floor(ms % 1000);
+  return (neg ? '-' : '') + `${min}:${String(sec).padStart(2,'0')}.${String(mss).padStart(3,'0')}`;
+}
+
+function loadSaved() {
+  const key = getKey();
+  const saved = JSON.parse(localStorage.getItem('speedrun_' + key) || 'null');
+  if (saved) {
+    pbTimes = saved.pbTimes || [];
+    goldTimes = saved.goldTimes || [];
+  }
+}
+
+function getKey() {
+  const g = document.getElementById('game_name').value.trim() || 'default';
+  const c = document.getElementById('category').value.trim() || 'any';
+  return (g + '_' + c).replace(/\s+/g, '_').toLowerCase().slice(0, 40);
+}
+
+function addSplit() {
+  const name = document.getElementById('new_split_name').value.trim();
+  if (!name) return;
+  splits.push(name);
+  document.getElementById('new_split_name').value = '';
+  renderSplitsEditor();
+}
+
+function removeSplit(i) {
+  splits.splice(i, 1);
+  renderSplitsEditor();
+}
+
+function renderSplitsEditor() {
+  document.getElementById('splits_editor').innerHTML = splits.map((s, i) =>
+    `<div class="flex items-center gap-2 bg-gray-700/50 rounded-lg px-3 py-2 text-sm">
+      <span class="text-yellow-400 w-5 text-right">${i+1}</span>
+      <span class="flex-1 text-white">${escapeHtml(s)}</span>
+      <button onclick="removeSplit(${i})" class="text-gray-500 hover:text-red-400 text-xs" aria-label="削除">✕</button>
+    </div>`
+  ).join('');
+}
+
+function loadPreset() {
+  splits = ['World 1-1', 'World 1-2', 'World 2', 'World 3', 'World 4', 'Final Boss', 'Credits'];
+  document.getElementById('game_name').value = 'Super Runner';
+  document.getElementById('category').value = 'Any%';
+  renderSplitsEditor();
+}
+
+function startRun() {
+  if (splits.length === 0) { alert('スプリットを1つ以上追加してください'); return; }
+  loadSaved();
+  currentSplitIdx = 0;
+  splitTimes = [];
+  startTime = performance.now();
+  running = true;
+
+  document.getElementById('setup_panel').classList.add('hidden');
+  document.getElementById('run_panel').classList.remove('hidden');
+  document.getElementById('run_game').textContent = document.getElementById('game_name').value || 'Unknown Game';
+  document.getElementById('run_cat').textContent = document.getElementById('category').value || 'Any%';
+
+  renderSplitsList();
+  showPB();
+
+  timerInterval = setInterval(() => {
+    const elapsed = performance.now() - startTime;
+    document.getElementById('main_timer').textContent = fmtMs(elapsed);
+
+    // PB diff
+    if (pbTimes.length > 0) {
+      const pbTotal = pbTimes.reduce((a,b)=>a+b,0);
+      const diff = elapsed - pbTotal;
+      const el = document.getElementById('pb_diff');
+      el.textContent = 'PBまで: ' + (diff <= 0 ? '-' : '+') + fmtMs(Math.abs(diff));
+      el.className = 'text-sm mt-1 ' + (diff <= 0 ? 'text-green-400' : 'text-red-400');
+    }
+  }, 50);
+}
+
+function doSplit() {
+  if (!running || currentSplitIdx >= splits.length) return;
+  const now = performance.now() - startTime;
+  const prev = splitTimes.reduce((a,b)=>a+b,0);
+  const segTime = now - prev;
+  splitTimes.push(segTime);
+
+  // Gold check
+  if (!goldTimes[currentSplitIdx] || segTime < goldTimes[currentSplitIdx]) {
+    goldTimes[currentSplitIdx] = segTime;
+  }
+
+  currentSplitIdx++;
+  if (currentSplitIdx >= splits.length) {
+    finishRun();
+  }
+  renderSplitsList();
+}
+
+function skipSplit() {
+  if (!running || currentSplitIdx >= splits.length) return;
+  splitTimes.push(null);
+  currentSplitIdx++;
+  if (currentSplitIdx >= splits.length) finishRun();
+  renderSplitsList();
+}
+
+function finishRun() {
+  clearInterval(timerInterval);
+  running = false;
+  const total = splitTimes.reduce((a,b)=>a+(b||0),0);
+  const pbTotal = pbTimes.length > 0 ? pbTimes.reduce((a,b)=>a+b,0) : Infinity;
+  if (total < pbTotal) {
+    pbTimes = splitTimes.filter(Boolean);
+    const key = getKey();
+    localStorage.setItem('speedrun_' + key, JSON.stringify({ pbTimes, goldTimes }));
+    document.getElementById('pb_diff').textContent = '🏆 新PB!';
+    document.getElementById('pb_diff').className = 'text-sm mt-1 text-yellow-400 font-bold';
+  }
+  document.getElementById('btn_split').textContent = '🏁 完走！';
+  document.getElementById('btn_split').disabled = true;
+  showPB();
+}
+
+function resetRun() {
+  clearInterval(timerInterval);
+  running = false;
+  document.getElementById('run_panel').classList.add('hidden');
+  document.getElementById('setup_panel').classList.remove('hidden');
+  document.getElementById('btn_split').textContent = '⚡ スプリット';
+  document.getElementById('btn_split').disabled = false;
+  document.getElementById('main_timer').textContent = '0:00.000';
+  document.getElementById('pb_diff').textContent = 'PB: --';
+}
+
+function renderSplitsList() {
+  const el = document.getElementById('splits_list');
+  el.innerHTML = splits.map((s, i) => {
+    const done = i < splitTimes.length;
+    const active = i === currentSplitIdx && running;
+    const seg = done ? splitTimes[i] : null;
+    const pb = pbTimes[i] || null;
+    const gold = goldTimes[i] || null;
+    const isGold = done && seg !== null && gold !== null && seg <= gold + 1;
+    let diff = '';
+    let diffCls = 'text-gray-400';
+    if (done && seg !== null && pb !== null) {
+      const d = seg - pb;
+      diff = (d <= 0 ? '-' : '+') + fmtMs(Math.abs(d));
+      diffCls = d <= 0 ? 'text-green-400' : 'text-red-400';
+    }
+
+    let rowCls = 'bg-gray-800/40 border border-gray-700/30';
+    if (active) rowCls = 'bg-yellow-900/40 border border-yellow-600';
+    else if (done) rowCls = isGold ? 'bg-yellow-900/20 border border-yellow-700/50' : 'bg-gray-800/60 border border-gray-700/30';
+
+    return `<div class="flex items-center gap-3 rounded-lg px-4 py-2 ${escapeHtml(rowCls)}">
+      <span class="text-xs text-gray-500 w-5">${i+1}</span>
+      <span class="flex-1 text-sm ${active?'text-yellow-300 font-semibold':done?'text-gray-300':'text-gray-500'}">${escapeHtml(s)} ${isGold?'🥇':''}</span>
+      <span class="font-mono text-sm ${done?'text-white':'text-gray-600'}">${seg !== null ? fmtMs(seg) : '--:--'}</span>
+      <span class="font-mono text-xs w-20 text-right ${escapeHtml(diffCls)}">${escapeHtml(diff)}</span>
+    </div>`;
+  }).join('');
+}
+
+function showPB() {
+  if (pbTimes.length === 0) return;
+  document.getElementById('pb_section').classList.remove('hidden');
+  document.getElementById('pb_display').innerHTML = splits.slice(0, pbTimes.length).map((s, i) => {
+    const t = pbTimes[i];
+    const gold = goldTimes[i];
+    return `<div class="flex justify-between text-xs">
+      <span class="text-gray-400">${escapeHtml(s)}</span>
+      <span class="font-mono text-white">${fmtMs(t || 0)} ${t && gold && t <= gold+1 ? '🥇' : ''}</span>
+    </div>`;
+  }).join('') + `<div class="border-t border-gray-600 mt-2 pt-2 flex justify-between text-sm font-semibold">
+    <span class="text-yellow-400">PB合計</span>
+    <span class="font-mono text-yellow-400">${fmtMs(pbTimes.reduce((a,b)=>a+(b||0),0))}</span>
+  </div>`;
+}
+
+document.addEventListener('keydown', e => {
+  if (e.key === ' ' && running) { e.preventDefault(); doSplit(); }
+  if (e.key === 'r' || e.key === 'R') resetRun();
+});
+
+loadPreset();
+</script>
+</body>
+</html>
